@@ -14,6 +14,8 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.artifact.outputs.artifact_id }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -27,7 +29,8 @@ jobs:
       - run: npm run check
       - run: npm run format:check
       - run: npm run build
-      - uses: actions/upload-pages-artifact@v3
+      - id: artifact
+        uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:
           path: dist
@@ -41,3 +44,35 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+      # GitHub Pages identifie une publication par son commit : relancer la construction sans nouveau commit
+      # (nouveaux sprites de la banque) peut être annoncé « réussi » sans que le site change. On vérifie donc
+      # que le site sert bien cette construction ; sinon on republie avec un identifiant propre à celle-ci.
+      - name: Vérifier que le site a changé, sinon republier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE: ${{ steps.deployment.outputs.page_url }}
+          ARTIFACT_ID: ${{ needs.check.outputs.artifact_id }}
+        run: |
+          # version.json contient « majeur.mineur.numéro d'exécution » (vite.config.ts) ; un essai toutes les 10 s
+          en_ligne() {
+            for _ in $(seq "$1"); do
+              version=$(curl -sf "${SITE%/}/version.json" | jq -r .version || true)
+              if [ "${version##*.}" = "$GITHUB_RUN_NUMBER" ]; then
+                echo "En ligne : $version"
+                return 0
+              fi
+              sleep 10
+            done
+            return 1
+          }
+          if en_ligne 12; then exit 0; fi
+          echo "::warning::Le site sert encore la version ${version:-inconnue} : nouvelle publication"
+          oidc=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)
+          echo "::add-mask::$oidc"
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/deployments" \
+            -F artifact_id="$ARTIFACT_ID" \
+            -f pages_build_version="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            -f oidc_token="$oidc"
+          if en_ligne 30; then exit 0; fi
+          echo "::error::Le site n'a pas changé (version ${version:-inconnue})"
+          exit 1
