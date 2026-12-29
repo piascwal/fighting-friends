@@ -94,3 +94,5 @@ permet pas).
 
 Chaque push lance la CI (`.github/workflows/pages.yml`) : vérifications, build, puis publication sur
 GitHub Pages. Prérequis unique : **Settings ▸ Pages ▸ Source : GitHub Actions**.
+La CI vérifie ensuite que le site sert bien la nouvelle version (`version.json`), republie si ce n'est pas le
+cas, et échoue si le site ne change toujours pas.
